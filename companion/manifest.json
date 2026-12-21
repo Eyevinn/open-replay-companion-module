@@ -1,0 +1,35 @@
+{
+  "$schema": "../node_modules/@companion-module/base/assets/manifest.schema.json",
+  "id": "eyevinn-open-replay",
+  "name": "Open Replay",
+  "shortname": "OpenReplay",
+  "description": "Control Open Replay live replays: pick a running replay, choose the PGM or PRV screen, cut cameras, play the last seconds as a replay and go live.",
+  "version": "0.1.0",
+  "license": "Apache-2.0",
+  "repository": "git+https://github.com/Eyevinn/open-replay-companion-module.git",
+  "bugs": "https://github.com/Eyevinn/open-replay-companion-module/issues",
+  "maintainers": [
+    {
+      "name": "Eyevinn Technology",
+      "email": "info@eyevinn.se"
+    }
+  ],
+  "runtime": {
+    "type": "node22",
+    "api": "nodejs-ipc",
+    "apiVersion": "1.14.1",
+    "entrypoint": "../dist/main.js"
+  },
+  "legacyIds": [],
+  "manufacturer": "Eyevinn",
+  "products": [
+    "Open Replay"
+  ],
+  "keywords": [
+    "replay",
+    "slow motion",
+    "live production",
+    "stream deck",
+    "open replay"
+  ]
+}

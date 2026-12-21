@@ -1,0 +1,30 @@
+{
+  "name": "companion-module-eyevinn-open-replay",
+  "version": "0.1.0",
+  "description": "Bitfocus Companion module for Open Replay: pick a running replay, choose the PGM or PRV screen, cut cameras and play replays from a Stream Deck",
+  "license": "Apache-2.0",
+  "type": "commonjs",
+  "main": "dist/main.js",
+  "scripts": {
+    "build": "esbuild src/main.ts --bundle --platform=node --target=node22 --outfile=dist/main.js",
+    "dev": "esbuild src/main.ts --bundle --platform=node --target=node22 --outfile=dist/main.js --watch",
+    "typecheck": "tsc --noEmit",
+    "test": "node --import tsx --test test/*.test.ts",
+    "build:config": "node scripts/build-config.mjs",
+    "check": "npm run typecheck && npm run test && npm run build"
+  },
+  "engines": {
+    "node": "^22.8"
+  },
+  "dependencies": {
+    "@companion-module/base": "~1.14.1",
+    "ws": "^8.23.4"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@types/ws": "^8.18.2",
+    "esbuild": "^0.25.0",
+    "tsx": "^4.23.16",
+    "typescript": "~5.7.3"
+  }
+}
