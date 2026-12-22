@@ -9,7 +9,7 @@ First version. From a Stream Deck or any Companion surface you can pick a runnin
 | Requirement | Version |
 |---|---|
 | Bitfocus Companion | 3.x or later |
-| Open Replay | `main` (the replay sets, `GET /api/v1/playback/running` and the Strom proxy at `/api/v1/strom`) |
+| Open Replay | `main` (with the replay set socket `/api/v1/replay-sets/:id/ws` and `POST /api/v1/groups/:id/playback/command`; releases up to v0.1.1 do not have them) |
 | Node.js (to build) | 22 or later |
 
 ## Use
@@ -26,16 +26,37 @@ One button per replay that runs on Strom now (up to 31), by name, and a **REFRES
 ### Page 2: Replay
 
 ```
-[REPLAYS ←] [  PGM  ] [  PRV  ] [ replay name ] [      ] [       ] [       ] [       ]
-[  CAM 1  ] [ CAM 2  ] [ CAM 3 ] [  CAM 4  ] [ CAM 5 ] [ CAM 6 ] [ CAM 7 ] [ CAM 8 ]
-[ REPLAY 5s ] [REPLAY 10s] [REPLAY 15s] [REPLAY 30s] [    ] [ PAUSE ] [ PLAY ] [ LIVE ]
-[  CAM 9  ] [ CAM 10 ] [ CAM 11 ] [ CAM 12 ] [ CAM 13 ] [ CAM 14 ] [      ] [      ]
+[REPLAYS] [ PRV ] [ PGM ] [ TAKE ] [ SPEED ] [ CAMERAS ] [ CLIPS ] [ PLAY LISTS ]
+[ CAM 1 ] [ CAM 2 ] [ CAM 3 ] [ CAM 4 ] [ CAM 5 ] [ CAM 6 ] [ CAM 7 ] [ CAM 8 ]
+[ -10s ] [ -1s ] [ PLAY/PAUSE ] [ +1s ] [ +10s ] [ LIVE ] [      ] [ CAMS 9-14 ]
+[ LENGTH ] [ REPLAY ] [ CLIP ] [ MARK IN ] [ MARK OUT ] [ MARK ] [ ← MARK ] [ MARK → ]
 ```
+
+**LIVE**, or a camera key, on a screen that shows a clip ends the clip or playlist, puts the camera back and goes live.
+
+**TAKE** swaps PGM and PRV.
+
+**CAMS 9-14** shows only for a replay with more than eight cameras and turns the camera keys.
 
 - **PGM / PRV** choose the screen every other button acts on. PGM lights red, PRV green, the same colours as the Studio.
 - **CAM 1 to 14** cut that camera to the selected screen: PGM's program bus, or PRV's preview bus. The camera that is on that bus lights in the screen's colour. Names come from the replay.
-- **REPLAY 5 / 10 / 15 / 30 s** play from that many seconds before the live edge at 50 % speed, on the selected screen.
-- **PAUSE**, **PLAY** (100 %) and **LIVE** (the replay's own live margin).
+- **LENGTH** steps through 5, 10, 15 and 30 s (it starts at 10). **REPLAY** plays that many seconds back from the live edge at the **SPEED** key's speed, on the selected screen; **CLIP** saves them as a clip.
+- **PLAY/PAUSE** (plays at the SPEED value) and **LIVE** (the replay's own live margin).
+
+### Pages 3 and 4: Clips and Playlists
+
+The top row of pages 2 to 4 has **CAMERAS**, **CLIPS** and **PLAY LISTS**. What is cued or played goes to the selected screen.
+
+- **MARK IN** and then **MARK OUT** save a clip of the camera on the screen, from the times on screen. **CLIP** saves the last seconds (**LENGTH**). **MARK** sets a mark.
+- **Clips page:** a row of tags and 14 clips, newest first. A tag shows only its clips; press it again for all. Pressing a clip shows that clip
+  instead: **← CLIP** (back), **CUE**, **PLAY/PAUSE**, **SPEED**, a key per audio track (on or off for this clip), a key per playlist that adds the clip, **NEW LIST**, and a key
+  per tag that sets or removes it, and **DELETE** (hold for a second) at the bottom right. **CLIP END** at the top sets
+  what a clip the panel cues does at its end: freeze, loop or live. New tags are made in the Studio. Opening a clip sets **SPEED** to the clip's saved speed, and changing it there saves it on the clip; leaving puts **SPEED** back. **SPEED** steps the speed clips play at.
+- **Play lists page:** the playlists, with **NEW LIST** and two arrows at the bottom right. Pressing one opens it: **← LIST** (back), **CUE**, **PLAY LIST**
+  (from the selected entry), **PAUSE**, **NEXT**, **STOP**, **AUTO**, then its entries, and **REMOVE** (hold for a second) at the
+  bottom right. **AT END** at the top shows inside a playlist only, and sets what it does at its end. **CLIPS** and **PLAY LISTS** at the top always go back to the list.
+
+Renaming and reordering are in the Studio. A waiting In point is the panel's own; the Studio does not see it.
 
 ## Actions, feedbacks and variables
 
@@ -58,11 +79,11 @@ Variables: `replay_count`, `replay_1_name` to `replay_31_name`, `selected_replay
 
 ## How it talks to Open Replay
 
-Over HTTP, by polling (no WebSocket yet): the replay list every 5 seconds, the selected replay's two screens every 1.5 seconds. A camera cut is `PUT /api/v1/groups/<screen>/playback/program`; replay, live, pause and play are Strom replay commands sent through Open Replay's Strom proxy (`POST /api/v1/strom/api/replay/<flow>/<group>/command`), the same ones the Studio sends. The PGM screen's id is the replay's id, the PRV screen's is `<id>-prv`.
+The replay list is polled every 5 seconds. Inside a replay the module uses Open Replay's socket for that replay set (below) and HTTP when the socket is down. It never talks to Strom. The PGM screen's id is the replay's id, the PRV screen's is `<id>-prv`.
 
 ## Not in this version
 
-Saving a clip from the live edge, playing clips and playlists, Take (swap PGM and PRV), starting and stopping a replay, the Studio's live margin and speed fader, and live feedback over WebSocket.
+starting and stopping a replay, and the Studio's live margin and speed fader.
 
 ## Develop
 
@@ -78,11 +99,11 @@ Load the built module in Companion's developer mode, pointing at this folder.
 
 Apache-2.0, see `LICENSE`.
 
-## Live updates (WebSockets)
+## Live updates (WebSocket)
 
-Which replays run is read by polling (every 5 s). Inside a selected replay the module opens WebSockets through Open Replay's Strom proxy:
+Which replays run is read by polling (every 5 s). Selecting a replay opens `GET /api/v1/replay-sets/:id/ws` on Open Replay:
 
-- **Strom's event WebSocket** (`/api/ws`) reports a cut of the strip switcher (a write of `active_input` on its `selector` element for PGM, `selector_prv` for PRV; Strom names the element it wrote, not the block's `program`), so the camera buttons change at once. The module reads the screens over HTTP once, 0.3 s after an event, to confirm it, and logs a warning if Strom's event and Open Replay disagree. While this socket is up the HTTP status is only read every 10 s.
-- **Strom's replay WebSocket** of each screen's group reports live, speed and how far behind live: the variables `mode`, `mode_pgm`, `mode_prv`, `behind_live`, and the feedback "Screen is live, playing or paused" (LIVE, PAUSE and PLAY light up).
+- **State in:** the camera on PGM and PRV, the active screen, and each screen's mode (live, playing or paused) and time behind live. The camera buttons, the PGM / PRV buttons, the variables `mode`, `mode_pgm`, `mode_prv`, `behind_live` and the feedback "Screen is live, playing or paused" follow it.
+- **Commands out:** camera cut, the active screen, replay, live, pause and play. The active screen is shared, so PGM / PRV on the panel moves the Studio too, and the other way round.
 
-If a socket is down the module falls back to polling the status every 1.5 s (the variable `updates` says `push` or `poll`). Set the connection's log level to debug to see every event.
+While the socket is down the module polls the status every 1.5 s and sends the same commands over HTTP, without mode or shared active screen (the variable `updates` says `push` or `poll`). A command that was in flight when the socket dropped is not sent again. Camera names are still read over HTTP.

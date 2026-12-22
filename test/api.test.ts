@@ -54,16 +54,6 @@ test('a network failure is an ApiError with status 0', async () => {
 	await assert.rejects(new OpenReplayApi({ apiUrl: 'http://or.test' }, f).running(), (e: unknown) => e instanceof ApiError && e.status === 0 && /ECONNREFUSED/.test(e.message))
 })
 
-test('a command is posted to the Strom proxy with a client_ref', async () => {
-	const { fetch, calls } = fakeFetch([{ body: {} }])
-	const api = new OpenReplayApi({ apiUrl: 'http://or.test' }, fetch)
-	await api.command({ running: true, flowId: 'f', state: 'playing', group: 'g', stromPath: '/api/v1/strom', onAir: 'a', side: 'a', cameras: [], mixer: { program: null }, liveMarginMs: null }, { cmd: 'pause' })
-	assert.equal(calls[0]?.url, 'http://or.test/api/v1/strom/api/replay/f/g/command')
-	const body = JSON.parse(String(calls[0]?.init.body)) as Record<string, unknown>
-	assert.equal(body['cmd'], 'pause')
-	assert.equal(typeof body['client_ref'], 'string')
-})
-
 test('a hosted Open Replay: the access token is exchanged once and sent as a bearer token', async () => {
 	const { fetch, calls } = fakeFetch([{ body: { token: 'sat-1', expiry: Math.floor(Date.now() / 1000) + 3600 } }, { body: [] }, { body: { groups: [] } }])
 	const api = new OpenReplayApi({ apiUrl: 'https://hosted.test', pat: 'my-pat' }, fetch)
@@ -94,14 +84,11 @@ test('a wrong access token gives the token service message', async () => {
 	await assert.rejects(new OpenReplayApi({ apiUrl: 'https://hosted.test', pat: 'bad' }, fetch).replaySets(), (e: unknown) => e instanceof ApiError && /token service refused/.test(e.message))
 })
 
-test('the strip set is read from the switcher block, and the strip is moved by the replay set route', async () => {
-	const { fetch, calls } = fakeFetch([{ body: { properties: { strip_set: 1, program: 3 } } }, { body: { screen: 'prv', side: 'b', stripSet: 1 } }])
+test('without the socket, commands and the active screen go to their REST routes', async () => {
+	const { fetch, calls } = fakeFetch([{ body: {} }, { body: {} }])
 	const api = new OpenReplayApi({ apiUrl: 'http://or.test' }, fetch)
-	const st = { flowId: 'f1', stromPath: '/api/v1/strom' } as unknown as Parameters<OpenReplayApi['stripSet']>[0]
-	assert.equal(await api.stripSet(st), 1)
-	await api.moveStrip('rs-1', 'prv')
-	assert.equal(calls[0]?.url, 'http://or.test/api/v1/strom/api/flows/f1/blocks/sw/properties')
-	assert.equal(calls[1]?.url, 'http://or.test/api/v1/replay-sets/rs-1/strip')
-	assert.equal(calls[1]?.init.method, 'PUT')
-	assert.deepEqual(JSON.parse(String(calls[1]?.init.body)), { screen: 'prv' })
+	await api.command('rs-1', 'prv', { cmd: 'pause' })
+	await api.setActiveScreen('rs-1', 'pgm')
+	assert.equal(calls[0]?.url, 'http://or.test/api/v1/groups/rs-1-prv/playback/command')
+	assert.equal(calls[1]?.url, 'http://or.test/api/v1/replay-sets/rs-1/active-screen')
 })

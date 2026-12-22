@@ -1,91 +1,101 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { WebSocketServer } from 'ws'
-import { LiveSocket, behindText, modeOf, parseReplayState, parseSwitcherChange } from '../src/live.ts'
-import { localInput, sideOfInput } from '../src/model.ts'
+import { once } from 'node:events'
+import type { AddressInfo } from 'node:net'
+import { WebSocketServer, type WebSocket } from 'ws'
+import { ReplaySocket, applyChanges, behindText, type ReplayView } from '../src/live.ts'
 
-const event = (data: Record<string, unknown>, type = 'PropertyChanged') => JSON.stringify({ type, data })
+const screen = (side: 'a' | 'b', input: number) => ({ side, input, mode: { state: 'live' as const, speed: 1, behindLiveMs: 0 } })
+const state: ReplayView = { running: true, flowId: 'f1', onAir: 'a', activeScreen: 'prv', screens: { pgm: screen('a', 0), prv: screen('b', 0) } }
 
-test('a cut of the switcher is read from the PropertyChanged event of its selector element', () => {
-	// Strom reports the element it wrote: `<block>:selector` / `<block>:selector_prv`, property `active_input`.
-	assert.deepEqual(parseSwitcherChange(event({ flow_id: 'f1', element_id: 'sw:selector', property_name: 'active_input', value: 3 })), { flowId: 'f1', property: 'program', value: 3, elementId: 'sw:selector' })
-	assert.equal(parseSwitcherChange(event({ flow_id: 'f1', element_id: 'sw:selector_prv', property_name: 'active_input', value: '5' }))?.property, 'preview')
-	assert.equal(parseSwitcherChange(event({ flow_id: 'f1', element_id: 'sw:strip_mixer', property_name: 'strip_set', value: 1 }))?.property, 'strip_set')
+test('a change sets its dotted paths on a copy, null included', () => {
+	const next = applyChanges(state, [
+		{ path: 'screens.pgm.input', value: 2 },
+		{ path: 'screens.prv.mode.state', value: null },
+		{ path: 'activeScreen', value: 'pgm' },
+		{ path: '__proto__.polluted', value: 1 },
+	])
+	assert.equal(next.screens.pgm.input, 2)
+	assert.equal(next.screens.prv.mode.state, null)
+	assert.equal(next.activeScreen, 'pgm')
+	assert.equal(state.screens.pgm.input, 0, 'the old view is not changed')
+	assert.equal(({} as Record<string, unknown>)['polluted'], undefined)
 })
 
-test('anything else from Strom is ignored', () => {
-	assert.equal(parseSwitcherChange(event({ flow_id: 'f1', element_id: 'sw:selector', property_name: 'volume', value: 0.5 })), null)
-	assert.equal(parseSwitcherChange(event({ flow_id: 'f1', element_id: 'other:input', property_name: 'active_input', value: 1 })), null, 'a selector that is not the switcher\'s')
-	assert.equal(parseSwitcherChange(event({ flow_id: 'f1', element_id: 'sw:selector', property_name: 'program', value: 1 })), null, 'the block property name is not what Strom reports')
-	assert.equal(parseSwitcherChange(event({ flow_id: 'f1' }, 'FlowStateChanged')), null)
-	assert.equal(parseSwitcherChange(event({ flow_id: 'f1', element_id: 'sw:selector', property_name: 'active_input', value: -1 })), null)
-	assert.equal(parseSwitcherChange(event({ flow_id: 'f1', element_id: 'sw:selector', property_name: 'active_input', value: 1.5 })), null)
-	assert.equal(parseSwitcherChange(event({ element_id: 'sw:selector', property_name: 'active_input', value: 1 })), null)
-	assert.equal(parseSwitcherChange('not json'), null)
-	assert.equal(parseSwitcherChange('null'), null)
-})
-
-test('a switcher input maps to a group-local camera, as Open Replay maps it (3 cameras per group)', () => {
-	// [a: 0..2][b: 3..5][clip a: 6][clip b: 7]
-	assert.equal(localInput('a', 1, 3), 1)
-	assert.equal(localInput('b', 4, 3), 1)
-	assert.equal(localInput('a', 6, 3), 3, 'the clip player is input N of its group')
-	assert.equal(localInput('b', 7, 3), 3)
-	assert.equal(localInput('a', 4, 3), null, "the other group's camera is not on this screen")
-	assert.equal(localInput('a', 8, 3), null)
-	assert.equal(sideOfInput(5, 3), 'b')
-})
-
-test('the replay state gives live, speed and how far behind live', () => {
-	const live = parseReplayState(JSON.stringify({ type: 'state', ready: 'ready', motion: { live: true, speed: 1 }, on_air: { behind_live_ms: 0 } }))
-	assert.deepEqual(live, { live: true, speed: 1, behindLiveMs: 0, ready: 'ready' })
-	assert.equal(modeOf(live), 'live')
-	const playing = parseReplayState(JSON.stringify({ type: 'state', motion: { live: false, speed: 0.5 }, on_air: { behind_live_ms: 10400 } }))
-	assert.equal(modeOf(playing), 'playing')
-	assert.equal(behindText(modeOf(playing), playing!.behindLiveMs), '-10.4 s')
-	const paused = parseReplayState(JSON.stringify({ type: 'state', motion: { live: false, speed: 0 }, on_air: { behind_live_estimate_ms: 2000 } }))
-	assert.equal(modeOf(paused), 'paused')
-	assert.equal(behindText('paused', paused!.behindLiveMs), '-2.0 s')
-})
-
-test('a state that says nothing has no mode; other messages are not states', () => {
-	assert.equal(modeOf(parseReplayState(JSON.stringify({ type: 'state' }))), null)
-	assert.equal(parseReplayState(JSON.stringify({ type: 'lagged' })), null)
-	assert.equal(parseReplayState('{'), null)
-	assert.equal(behindText(null, null), '')
+test('time behind live as button text', () => {
 	assert.equal(behindText('live', 500), 'LIVE')
+	assert.equal(behindText('playing', 10400), '-10.4 s')
+	assert.equal(behindText('paused', null), '')
 })
 
-test('the socket sends its headers, delivers messages and reconnects after a drop', async () => {
-	const seen: Array<string | undefined> = []
+async function server() {
 	const wss = new WebSocketServer({ port: 0 })
+	await once(wss, 'listening')
+	const url = `ws://127.0.0.1:${(wss.address() as AddressInfo).port}`
+	return { wss, url }
+}
+
+const until = async (ok: () => boolean) => {
+	for (let i = 0; i < 200 && !ok(); i++) await new Promise((r) => setTimeout(r, 10))
+	assert.ok(ok(), 'condition not reached')
+}
+
+test('the socket keeps the state, resyncs on a gap, and matches answers to commands', async () => {
+	const { wss, url } = await server()
+	const got: Array<Record<string, unknown>> = []
+	const conns: WebSocket[] = []
+	let auth = ''
 	wss.on('connection', (ws, req) => {
-		seen.push(req.headers['authorization'] as string | undefined)
-		ws.send('hello')
-		if (seen.length === 1) setTimeout(() => ws.close(), 20)
+		auth = String(req.headers['authorization'])
+		conns.push(ws)
+		ws.send(JSON.stringify({ type: 'snapshot', seq: 5, state }))
+		ws.on('message', (d) => got.push(JSON.parse(d.toString())))
 	})
-	await new Promise((r) => wss.once('listening', r))
-	const port = (wss.address() as { port: number }).port
-	const got: string[] = []
-	let ups = 0
-	let downs = 0
-	const sock = new LiveSocket({
-		target: async () => ({ url: `ws://127.0.0.1:${port}/x`, headers: { authorization: 'Bearer t' } }),
-		onMessage: (d) => got.push(d),
-		onUp: () => ups++,
-		onDown: () => downs++,
-		reconnectMs: 30,
-	})
+	const views: ReplayView[] = []
+	const sock = new ReplaySocket({ target: async () => ({ url, headers: { authorization: 'Bearer t' } }), onView: (v) => views.push(v), onUp: () => {}, onDown: () => {}, reconnectMs: 20 })
 	sock.start()
-	const until = async (f: () => boolean) => {
-		for (let i = 0; i < 100 && !f(); i++) await new Promise((r) => setTimeout(r, 20))
-	}
-	await until(() => ups >= 2)
-	assert.equal(ups, 2, 'it came up again after the drop')
-	assert.ok(downs >= 1)
-	assert.deepEqual(seen, ['Bearer t', 'Bearer t'])
-	assert.deepEqual(got, ['hello', 'hello'])
+	await until(() => sock.isUp)
+	assert.equal(auth, 'Bearer t')
+
+	conns[0]!.send(JSON.stringify({ type: 'change', seq: 6, changes: [{ path: 'screens.pgm.input', value: 1 }] }))
+	await until(() => sock.view?.screens.pgm.input === 1)
+
+	conns[0]!.send(JSON.stringify({ type: 'change', seq: 9, changes: [{ path: 'screens.pgm.input', value: 7 }] }))
+	await until(() => got.some((m) => m['cmd'] === 'resync'))
+	assert.equal(sock.view?.screens.pgm.input, 1, 'a change after a gap is not applied')
+	conns[0]!.send(JSON.stringify({ type: 'snapshot', seq: 10, state }))
+	await until(() => sock.view?.screens.pgm.input === 0)
+
+	const ok = sock.command('cut', { screen: 'pgm', source: 2 })
+	await until(() => got.some((m) => m['cmd'] === 'cut'))
+	const sent = got.find((m) => m['cmd'] === 'cut')!
+	assert.equal(sent['source'], 2)
+	conns[0]!.send(JSON.stringify({ type: 'ack', seq: sent['seq'], cmd: 'cut' }))
+	await ok
+
+	const refused = sock.command('take')
+	await until(() => got.some((m) => m['cmd'] === 'take'))
+	conns[0]!.send(JSON.stringify({ type: 'error', seq: got.find((m) => m['cmd'] === 'take')!['seq'], error: 'This group has no replay running.' }))
+	await assert.rejects(refused, /no replay running/)
+
+	const cut = sock.command('pause', { screen: 'pgm' })
+	conns[0]!.terminate()
+	await assert.rejects(cut, /dropped/)
+	await until(() => conns.length === 2 && sock.isUp)
+
 	sock.close()
-	assert.equal(sock.isUp, false)
-	await new Promise((r) => wss.close(r))
+	await assert.rejects(sock.command('take'), /down/)
+	wss.close()
+})
+
+test('a failing connection is reported once per reason, not on every retry', async () => {
+	const { wss, url } = await server()
+	wss.close()
+	await once(wss, 'close')
+	const downs: string[] = []
+	const sock = new ReplaySocket({ target: async () => ({ url, headers: {} }), onView: () => {}, onUp: () => {}, onDown: (r) => downs.push(r), reconnectMs: 10 })
+	sock.start()
+	await new Promise((r) => setTimeout(r, 150))
+	sock.close()
+	assert.equal(downs.length, 1)
 })

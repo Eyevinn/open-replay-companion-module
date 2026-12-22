@@ -19,7 +19,7 @@ await build({
 	outfile: out,
 	logLevel: 'error',
 })
-const { getPresets, landingLayout, controlLayout, GRID } = createRequire(import.meta.url)(out)
+const { getPresets, landingLayout, controlLayout, clipsLayout, playlistsLayout, GRID } = createRequire(import.meta.url)(out)
 
 const CONNECTION = 'EyevinnOpenReplay0001'
 const id = () => randomBytes(11).toString('hex').slice(0, 22)
@@ -46,7 +46,7 @@ function control(preset, extraDown = []) {
 		feedbacks: preset.feedbacks.map((f) => ({ type: 'feedback', id: id(), connectionId: CONNECTION, definitionId: f.feedbackId, options: f.options, upgradeIndex: -1, ...(f.style ? { style: f.style } : {}) })),
 		steps: {
 			0: {
-				action_sets: { down: [...preset.steps[0].down.map((a) => action(CONNECTION, a.actionId, a.options)), ...extraDown], up: [] },
+				action_sets: { down: [...preset.steps[0].down.map((a) => action(CONNECTION, a.actionId, a.options)), ...extraDown], up: preset.steps[0].up.map((a) => action(CONNECTION, a.actionId, a.options)) },
 				options: { runWhileHeld: [] },
 			},
 		},
@@ -65,12 +65,16 @@ function page(name, layout, presets, extraDownFor) {
 }
 
 const presets = getPresets()
+const PAGE_OF = { back: 1, tab_cameras: 2, tab_clips: 3, tab_playlists: 4 }
+const turn = (p) => (PAGE_OF[p] ? [setPage(PAGE_OF[p])] : [])
 const config = {
 	version: 7,
 	type: 'full',
 	pages: {
 		1: page('Replays', landingLayout(), presets, (p) => (p.startsWith('replay_slot_') ? [setPage(2)] : [])),
-		2: page('Replay', controlLayout(), presets, (p) => (p === 'back' ? [setPage(1)] : [])),
+		2: page('Cameras', controlLayout(), presets, turn),
+		3: page('Clips', clipsLayout(), presets, turn),
+		4: page('Playlists', playlistsLayout(), presets, turn),
 	},
 	triggers: {},
 	custom_variables: {},

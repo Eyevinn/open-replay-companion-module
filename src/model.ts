@@ -7,15 +7,17 @@ export const SCREENS: readonly Screen[] = ['pgm', 'prv']
 export const REPLAY_SLOTS = 31
 /** A replay has at most 14 cameras. */
 export const CAMERA_SLOTS = 14
+/** Camera keys on the deck: a replay with more cameras has a key that turns them to the next ones. */
+export const CAMERA_KEYS = 8
 /** Lengths of the replay buttons, in seconds (the same as the Studio's quick replay). */
 export const REPLAY_LENGTHS: readonly number[] = [5, 10, 15, 30]
-/** The speed a replay plays at: the Studio's quick replay plays at 50 %. */
-export const REPLAY_SPEED = 0.5
 
 export interface ReplaySet {
 	id: string
 	name: string
 	saved?: boolean
+	/** The TAMS store the set reads; left out for the Default one. */
+	connectionId?: string
 }
 
 export interface StatusCamera {
@@ -59,10 +61,14 @@ export function cameraOf(status: ScreenStatus | null, n: number): StatusCamera |
 	return status.cameras[n - 1] ?? null
 }
 
-/** Whether camera `n` is what the screen's bus shows now. */
-export function cameraOnBus(status: ScreenStatus | null, n: number): boolean {
+/**
+ * Whether camera `n` is what the screen's bus shows now. While a clip is on the screen the bus holds the clip player, and the camera is the
+ * clip's (`clipCamera`), as the Studio lights it.
+ */
+export function cameraOnBus(status: ScreenStatus | null, n: number, clipCamera: number | null = null): boolean {
 	const cam = cameraOf(status, n)
-	return !!cam && status!.mixer.program === cam.index
+	if (!cam || status!.mixer.program === null) return false
+	return cam.index === (status!.mixer.program >= status!.cameras.length ? clipCamera : status!.mixer.program)
 }
 
 /** Strom's replay command for "the last `seconds` seconds, played at `speed`". */
@@ -75,43 +81,5 @@ export function liveCommand(status: ScreenStatus): { cmd: 'live'; margin_ms?: nu
 	return status.liveMarginMs === null ? { cmd: 'live' } : { cmd: 'live', margin_ms: status.liveMarginMs }
 }
 
-/** The path Open Replay serves Strom's command route for this screen's replay group on. */
-export function commandPath(status: ScreenStatus): string {
-	const base = status.stromPath.replace(/\/+$/, '')
-	return `${base}/api/replay/${encodeURIComponent(status.flowId)}/${encodeURIComponent(status.group)}/command`
-}
-
-export type Side = 'a' | 'b'
-
-/** The group a switcher input belongs to. With N cameras per group the inputs are [a: 0..N-1][b: N..2N-1][clip player of a][clip player of b]. */
-export function sideOfInput(input: number, cameras: number): Side | null {
-	if (!Number.isInteger(input) || input < 0 || input >= 2 * cameras + 2) return null
-	if (input < cameras) return 'a'
-	if (input < 2 * cameras) return 'b'
-	return input === 2 * cameras ? 'a' : 'b'
-}
-
-/** The group-local input (a camera's `index`, or N for the group's clip player) of a switcher input, or null when it belongs to the other group. Open Replay's own rule (`switcher.ts`). */
-export function localInput(side: Side, input: number, cameras: number): number | null {
-	if (sideOfInput(input, cameras) !== side) return null
-	if (input >= 2 * cameras) return cameras
-	return input - (side === 'a' ? 0 : cameras)
-}
-
 /** What a replay group is doing: on the live edge, playing behind it, or paused. */
 export type Mode = 'live' | 'playing' | 'paused'
-
-/**
- * The screen the Studio has active, read from Strom: the Studio moves the replay's one strip to the group of its active screen (`strip_set` 0 is group a,
- * 1 is group b), and does not keep that anywhere else a second client could read. Null when the strip is on neither screen's group.
- */
-export function screenOfStrip(stripSet: number | null, pgmSide: Side | null, prvSide: Side | null): Screen | null {
-	if (stripSet !== 0 && stripSet !== 1) return null
-	const side: Side = stripSet === 0 ? 'a' : 'b'
-	if (pgmSide === side) return 'pgm'
-	if (prvSide === side) return 'prv'
-	return null
-}
-
-/** Open Replay's path (through its Strom proxy) of the replay's strip switcher block, for reading `strip_set`. */
-export const switcherPropertiesPath = (status: ScreenStatus): string => `${status.stromPath.replace(/\/+$/, '')}/api/flows/${encodeURIComponent(status.flowId)}/blocks/sw/properties`

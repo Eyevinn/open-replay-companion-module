@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { screenOfStrip, switcherPropertiesPath, activeReplays, cameraOnBus, cameraOf, commandPath, liveCommand, replayCommand, screenIdOf, type ScreenStatus } from '../src/model.ts'
+import { activeReplays, cameraOnBus, cameraOf, liveCommand, replayCommand, screenIdOf, type ScreenStatus } from '../src/model.ts'
 
 const status = (program: number | null): ScreenStatus => ({
 	running: true,
@@ -51,21 +51,4 @@ test('the replay command seeks back from live at the speed', () => {
 test('live carries the replay own margin when it has one', () => {
 	assert.deepEqual(liveCommand(status(0)), { cmd: 'live' })
 	assert.deepEqual(liveCommand({ ...status(0), liveMarginMs: 2000 }), { cmd: 'live', margin_ms: 2000 })
-})
-
-test('commands go to the Strom proxy path of the screen group', () => {
-	assert.equal(commandPath(status(0)), '/api/v1/strom/api/replay/flow%201/studio-rs-1/command')
-})
-
-test("the Studio's active screen is the screen whose group the strip shows", () => {
-	assert.equal(screenOfStrip(0, 'a', 'b'), 'pgm')
-	assert.equal(screenOfStrip(1, 'a', 'b'), 'prv')
-	assert.equal(screenOfStrip(0, 'b', 'a'), 'prv', 'after a Take the roles are swapped')
-	assert.equal(screenOfStrip(null, 'a', 'b'), null)
-	assert.equal(screenOfStrip(2, 'a', 'b'), null)
-	assert.equal(screenOfStrip(0, null, null), null)
-})
-
-test('the switcher block is read through the Strom proxy', () => {
-	assert.equal(switcherPropertiesPath(status(null)), '/api/v1/strom/api/flows/flow%201/blocks/sw/properties')
 })

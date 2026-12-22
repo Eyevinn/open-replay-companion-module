@@ -1,5 +1,6 @@
 import { SatProvider } from './sat.js'
-import { commandPath, switcherPropertiesPath, screenIdOf, type ReplaySet, type Screen, type ScreenStatus, type StatusReply } from './model.js'
+import type { AudioTrack, Clip, Playlist } from './library.js'
+import { screenIdOf, type ReplaySet, type Screen, type StatusReply } from './model.js'
 
 export interface ApiConfig {
 	apiUrl: string
@@ -55,7 +56,7 @@ export class OpenReplayApi {
 		return headers
 	}
 
-	/** The WebSocket address of a path on Open Replay (for example Strom's, which Open Replay proxies), with the headers to open it with. */
+	/** The WebSocket address of a path on Open Replay (the replay's socket), with the headers to open it with. */
 	async wsTarget(path: string): Promise<{ url: string; headers: Record<string, string> }> {
 		return { url: this.url(path).replace(/^http/i, 'ws'), headers: await this.authHeaders() }
 	}
@@ -121,21 +122,101 @@ export class OpenReplayApi {
 		await this.request('PUT', `/api/v1/groups/${encodeURIComponent(screenIdOf(replayId, screen))}/playback/program`, { source: input }, false, CUT_TIMEOUT_MS)
 	}
 
-	/** A command to Strom's replay player of the screen's group (Strom's replay API v3), through Open Replay's Strom proxy. */
-	async command(status: ScreenStatus, cmd: Record<string, unknown>): Promise<void> {
-		await this.request('POST', commandPath(status), { ...cmd, client_ref: `companion-${Date.now().toString(36)}` })
+	/** A transport command (play, pause, live, seek, ...) to the player on the screen's bus: the fallback for the socket. */
+	async command(replayId: string, screen: Screen, cmd: Record<string, unknown>): Promise<void> {
+		await this.request('POST', `/api/v1/groups/${encodeURIComponent(screenIdOf(replayId, screen))}/playback/command`, cmd, false, CUT_TIMEOUT_MS)
 	}
 
-	/** The strip set of the replay's switcher now (0 is group a, 1 is group b), or null when Strom does not say: which screen the Studio has active. */
-	async stripSet(status: ScreenStatus): Promise<number | null> {
-		const body = await this.request<{ properties?: Record<string, unknown> }>('GET', switcherPropertiesPath(status))
-		const v = body?.properties?.['strip_set']
-		const n = typeof v === 'number' ? v : typeof v === 'string' && v.trim() !== '' ? Number(v) : NaN
-		return Number.isInteger(n) ? n : null
+	/** Take: what is on PRV goes on air and what was on air goes to PRV. The fallback for the socket. */
+	async take(replayId: string): Promise<void> {
+		await this.request('POST', `/api/v1/replay-sets/${encodeURIComponent(replayId)}/take`, undefined, false, CUT_TIMEOUT_MS)
 	}
 
-	/** Move the replay's strip to the group of a screen, as the Studio does when its active screen changes. */
-	async moveStrip(replayId: string, screen: Screen): Promise<void> {
-		await this.request('PUT', `/api/v1/replay-sets/${encodeURIComponent(replayId)}/strip`, { screen })
+	/** Make a screen the active one for every client of the replay (it moves the strip too): the fallback for the socket. */
+	async setActiveScreen(replayId: string, screen: Screen): Promise<void> {
+		await this.request('PUT', `/api/v1/replay-sets/${encodeURIComponent(replayId)}/active-screen`, { screen })
+	}
+
+	/** Strom's replay state through Open Replay, as the Studio reads it: where a player is and the live edge. */
+	replayState(stromPath: string, flowId: string, group: string): Promise<Record<string, unknown>> {
+		return this.request('GET', `${stromPath}/api/replay/${encodeURIComponent(flowId)}/${encodeURIComponent(group)}/state`)
+	}
+
+	clips(replayId: string): Promise<Clip[]> {
+		return this.request('GET', `/api/v1/clips?limit=1000&groupId=${encodeURIComponent(replayId)}`)
+	}
+
+	playlists(replayId: string): Promise<Playlist[]> {
+		return this.request('GET', `/api/v1/playlists?limit=1000&groupId=${encodeURIComponent(replayId)}`)
+	}
+
+	createClip(body: Record<string, unknown>): Promise<Clip> {
+		return this.request('POST', '/api/v1/clips', body)
+	}
+
+	async updateClip(id: string, body: Record<string, unknown>): Promise<void> {
+		await this.request('PATCH', `/api/v1/clips/${encodeURIComponent(id)}`, body)
+	}
+
+	/** The tags of a replay's clips, by name. */
+	tags(groupId: string): Promise<Array<{ name: string }>> {
+		return this.request('GET', `/api/v1/groups/${encodeURIComponent(groupId)}/tags`)
+	}
+
+	/** The recorded cameras of a store, with their audio tracks. */
+	streams(connectionId?: string): Promise<Array<{ id: string; channels?: AudioTrack[] }>> {
+		return this.request('GET', `/api/v1/streams${connectionId && connectionId !== 'default' ? `?connection=${encodeURIComponent(connectionId)}` : ''}`)
+	}
+
+	/** A replay command straight to one of Strom's players, through Open Replay, as the Studio sends them. */
+	async playerCommand(stromPath: string, flowId: string, group: string, body: Record<string, unknown>): Promise<void> {
+		await this.request('POST', `${stromPath}/api/replay/${encodeURIComponent(flowId)}/${encodeURIComponent(group)}/command`, body)
+	}
+
+	/** Delete a clip. Open Replay takes it out of the playlists too, and refuses while a playlist is playing it. */
+	async deleteClip(id: string): Promise<void> {
+		await this.request('DELETE', `/api/v1/clips/${encodeURIComponent(id)}`)
+	}
+
+	marks(groupId: string): Promise<Array<{ t: string }>> {
+		return this.request('GET', `/api/v1/marks?limit=1000&groupId=${encodeURIComponent(groupId)}`)
+	}
+
+	async createMark(body: Record<string, unknown>): Promise<void> {
+		await this.request('POST', '/api/v1/marks', body)
+	}
+
+	createPlaylist(body: Record<string, unknown>): Promise<Playlist> {
+		return this.request('POST', '/api/v1/playlists', body)
+	}
+
+	async updatePlaylist(id: string, body: Record<string, unknown>): Promise<void> {
+		await this.request('PATCH', `/api/v1/playlists/${encodeURIComponent(id)}`, body)
+	}
+
+	private playback(screenId: string, what: string): string {
+		return `/api/v1/groups/${encodeURIComponent(screenId)}/playback/${what}`
+	}
+
+	/** Put a clip on the screen, held on its first frame or playing. */
+	async cueClip(screenId: string, body: Record<string, unknown>): Promise<void> {
+		await this.request('PUT', this.playback(screenId, 'clip'), body, false, CUT_TIMEOUT_MS)
+	}
+
+	/** Take the clip off the screen's clip player. Open Replay refuses (409) while a playlist plays there. */
+	async clearClip(screenId: string): Promise<void> {
+		await this.request('DELETE', this.playback(screenId, 'clip'), undefined, false, CUT_TIMEOUT_MS)
+	}
+
+	async playPlaylist(screenId: string, body: Record<string, unknown>): Promise<void> {
+		await this.request('PUT', this.playback(screenId, 'playlist'), body, false, CUT_TIMEOUT_MS)
+	}
+
+	async stopPlaylist(screenId: string): Promise<void> {
+		await this.request('DELETE', this.playback(screenId, 'playlist'), undefined, false, CUT_TIMEOUT_MS)
+	}
+
+	async playlistCommand(screenId: string, path: 'pause' | 'resume' | 'next'): Promise<void> {
+		await this.request('POST', this.playback(screenId, `playlist/${path}`), undefined, false, CUT_TIMEOUT_MS)
 	}
 }
